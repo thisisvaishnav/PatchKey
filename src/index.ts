@@ -1,93 +1,51 @@
 import { createInterface } from "node:readline/promises";
-import { stdin as input, stdout as output } from "node:process";
-
-const MODEL = "openai/gpt-oss-20b";
-const GROQ_API_URL = "https://api.groq.com/openai/v1/chat/completions";
-
-const apiKey = process.env.groq;
-if (!apiKey) {
-  console.error("Missing `groq` API key in .env.");
-  process.exit(1);
-}
-
-const history: string[] = [];
-
-interface GroqResponse {
-  choices?: Array<{
-    message?: {
-      content?: string | null;
-    };
-  }>;
-}
-
-async function askGroq(prompt: string): Promise<string> {
-  const response = await fetch(GROQ_API_URL, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify({
-      model: MODEL,
-      messages: [{ role: "user", content: prompt }],
-    }),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text();
-    throw new Error(`Groq API error (${response.status}): ${errorText}`);
-  }
-
-  const data = (await response.json()) as GroqResponse;
-  return data.choices?.[0]?.message?.content?.trim() ?? "(Empty response)";
-}
+import { stdin, stdout } from "node:process";
+import { askGroq, type ChatMessage } from "./llm/groq.js";
 
 const rl = createInterface({
-  input,
-  output,
-  prompt: "Ask Groq: ",
+  input: stdin,
+  output: stdout,
+  prompt: "Ask Patch: ",
 });
 
-let closed = false;
-rl.once("close", () => {
-  closed = true;
-});
-
-const showPrompt = (): void => {
-  if (!closed) {
-    rl.prompt();
-  }
-};
+const history: ChatMessage[] = [];
 
 try {
-  showPrompt();
+  rl.prompt();
 
-  for await (const text of rl) {
-    const prompt = text.trim();
-
-    if (prompt.toLowerCase() === "exit") {
+  for await (const line of rl) {
+    const ask = line.trim();
+    if (ask.toLowerCase() === "exit") {
       break;
     }
-
-    if (prompt === "") {
-      showPrompt();
+    if (ask.toLowerCase() === "/clear"){
+      history.length = 0;
+      console.log("History cleared.");
+      rl.prompt();
       continue;
     }
+    if (history.length > 20) {
+      history.shift(); // Remove the oldest message to maintain a maximum of 20 messages
+    }
+    
+    if (ask) {
+      history.push({ role: "user", content: ask });
+      console.log("Thinking...");
 
-    try {
-      const answer = await askGroq(prompt);
-      const entry = `Prompt: ${prompt} | Answer: ${answer}`;
-      history.push(entry);
-      console.log(`\n${answer}\n`);
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      console.error(`Error: ${message}`);
+      let reply = "";
+      for await (const chunk of askGroq(history)) {
+        reply += chunk;
+        stdout.write(chunk);
+      }
+
+      if (reply) {
+        history.push({ role: "assistant", content: reply });
+      }
+      console.log("\n");
     }
 
-    showPrompt();
+    rl.prompt();
   }
-
-  console.log("History:", history);
 } finally {
   rl.close();
 }

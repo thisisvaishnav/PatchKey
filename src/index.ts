@@ -2,6 +2,15 @@ import { randomUUID } from "node:crypto";
 import { stdin as input, stdout as output } from "node:process";
 import { createInterface } from "node:readline/promises";
 import {
+  formatExit,
+  formatHistory,
+  formatInvalidSessionId,
+  formatPrompt,
+  formatSaved,
+  formatSessionBanner,
+  formatSessions,
+} from "./format.js";
+import {
   isValidSessionId,
   listSessions,
   loadOrCreateSession,
@@ -9,72 +18,68 @@ import {
   sessionFilePath,
 } from "./session.js";
 
-const requestedId = process.argv[2];
-if (requestedId !== undefined && !isValidSessionId(requestedId)) {
-  console.error("Invalid session ID. Use only letters, numbers, hyphens, and underscores.");
-  process.exit(1);
-}
-
-const sessionId = requestedId ?? randomUUID();
-const { session, resumed } = await loadOrCreateSession(sessionId);
-
-console.log(
-  resumed
-    ? `Resumed session ${session.id} (${session.messages.length} message(s))`
-    : `Started new session ${session.id}`,
-);
-console.log(`Saved to: ${sessionFilePath(session.id)}`);
-
-const rl = createInterface({
-  input,
-  output,
-  prompt: `[${session.id.slice(0, 8)}] ("history", "sessions", "exit") > `,
-});
-
-let closed = false;
-rl.once("close", () => {
-  closed = true;
-});
-
-function showPrompt(): void {
-  if (!closed) {
-    rl.prompt();
+async function main(): Promise<void> {
+  const requestedId = process.argv[2];
+  if (requestedId !== undefined && !isValidSessionId(requestedId)) {
+    console.error(formatInvalidSessionId());
+    process.exit(1);
   }
-}
 
-try {
-  showPrompt();
+  const sessionId = requestedId ?? randomUUID();
+  const { session, resumed } = await loadOrCreateSession(sessionId);
 
-  for await (const text of rl) {
-    const command = text.trim().toLowerCase();
+  console.log(formatSessionBanner(session, sessionFilePath(session.id), resumed));
 
-    if (command === "exit") {
-      break;
+  const rl = createInterface({
+    input,
+    output,
+    prompt: formatPrompt(session),
+  });
+
+  let closed = false;
+  rl.once("close", () => {
+    closed = true;
+  });
+
+  const showPrompt = (): void => {
+    if (!closed) {
+      rl.prompt();
     }
+  };
 
-    if (command === "history") {
-      console.log(session.messages);
-      showPrompt();
-      continue;
-    }
-
-    if (command === "sessions") {
-      const all = await listSessions();
-      for (const item of all) {
-        console.log(`${item.id} (${item.messages.length} message(s), created ${item.createdAt})`);
-      }
-      showPrompt();
-      continue;
-    }
-
-    session.messages.push(text);
-    await saveSession(session);
-    console.log(`Saved (${session.messages.length}): ${text}`);
+  try {
     showPrompt();
-  }
 
-  console.log(`Session ${session.id} saved (${session.messages.length} message(s)).`);
-  console.log(`Resume with: bun src/index.ts ${session.id}`);
-} finally {
-  rl.close();
+    for await (const text of rl) {
+      const command = text.trim().toLowerCase();
+
+      if (command === "exit") {
+        break;
+      }
+
+      switch (command) {
+        case "history":
+          console.log(formatHistory(session.messages));
+          break;
+        case "sessions": {
+          const allSessions = await listSessions();
+          console.log(formatSessions(allSessions));
+          break;
+        }
+        default:
+          session.messages.push(text);
+          await saveSession(session);
+          console.log(formatSaved(session.messages.length, text));
+          break;
+      }
+
+      showPrompt();
+    }
+
+    console.log(formatExit(session));
+  } finally {
+    rl.close();
+  }
 }
+
+await main();

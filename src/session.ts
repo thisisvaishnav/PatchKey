@@ -32,30 +32,40 @@ function isSession(value: unknown): value is Session {
   );
 }
 
+function isFileNotFound(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ENOENT";
+}
+
+function parseSession(raw: string): Session | null {
+  const parsed: unknown = JSON.parse(raw);
+  return isSession(parsed) ? parsed : null;
+}
+
 export async function loadOrCreateSession(id: string): Promise<{ session: Session; resumed: boolean }> {
   await mkdir(SESSIONS_DIR, { recursive: true });
   const filePath = sessionFilePath(id);
 
   try {
     const raw = await readFile(filePath, "utf8");
-    const parsed: unknown = JSON.parse(raw);
+    const session = parseSession(raw);
 
-    if (!isSession(parsed)) {
+    if (session === null) {
       throw new Error(`Invalid session file format: ${filePath}`);
     }
 
-    return { session: parsed, resumed: true };
+    return { session, resumed: true };
   } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-      const session: Session = {
-        id,
-        createdAt: new Date().toISOString(),
-        messages: [],
-      };
-      await saveSession(session);
-      return { session, resumed: false };
+    if (!isFileNotFound(error)) {
+      throw error;
     }
-    throw error;
+
+    const session: Session = {
+      id,
+      createdAt: new Date().toISOString(),
+      messages: [],
+    };
+    await saveSession(session);
+    return { session, resumed: false };
   }
 }
 
@@ -74,9 +84,9 @@ export async function listSessions(): Promise<Session[]> {
     }
 
     const raw = await readFile(join(SESSIONS_DIR, entry), "utf8");
-    const parsed: unknown = JSON.parse(raw);
-    if (isSession(parsed)) {
-      sessions.push(parsed);
+    const session = parseSession(raw);
+    if (session !== null) {
+      sessions.push(session);
     }
   }
 
